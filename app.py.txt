@@ -1,0 +1,110 @@
+import streamlit as st
+import pandas as pd
+
+# Configurações iniciais de layout
+st.set_page_config(page_title="Uber | TP Audit", layout="wide", initial_sidebar_state="expanded")
+
+# --- ESTILIZAÇÃO CUSTOMIZADA (CSS) ---
+st.markdown("""
+<style>
+    .main { background-color: #f8f9fa; }
+    [data-testid="stSidebar"] { background-color: #000000; color: white; }
+    .stMetric { background-color: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    .stButton>button { background-color: #000000; color: white; border-radius: 5px; width: 100%; font-weight: bold; }
+    .status-badge { padding: 4px 8px; border-radius: 4px; font-weight: bold; text-transform: uppercase; font-size: 10px; }
+</style>
+""", unsafe_allow_html=True)
+
+# --- HEADER COM LOGOS ---
+col_logo1, col_logo2 = st.columns([1, 5])
+with col_logo1:
+    st.image("https://upload.wikimedia.org/wikipedia/commons/5/58/Uber_logo_2018.svg", width=120)
+with col_logo2:
+    st.markdown("### 🏢 Teleperformance | **RideAudit v1.0**")
+
+st.divider()
+
+# --- SIDEBAR: GESTÃO DE ARQUIVOS ---
+with st.sidebar:
+    st.markdown("## 📥 Importação de Dados")
+    
+    st.info("Passo 1: Treinar IA")
+    ref_devido = st.file_uploader("Lista de DEVIDOS (Referência)", type=['csv', 'xlsx'])
+    ref_indevido = st.file_uploader("Lista de INDEVIDOS (Referência)", type=['csv', 'xlsx'])
+    
+    st.divider()
+    
+    st.warning("Passo 2: Analisar")
+    file_analise = st.file_uploader("Novas Corridas (Base Mensal)", type=['csv', 'xlsx'])
+
+# --- LÓGICA DE PROCESSAMENTO ---
+def processar_auditoria(df_devido, df_indevido, df_novas):
+    # Extração de padrões (Simplificada para o protótipo)
+    locais_conhecidos_ruins = set(df_indevido['Destino'].astype(str).str.upper()) if df_indevido is not None else set()
+    locais_conhecidos_bons = set(df_devido['Destino'].astype(str).str.upper()) if df_devido is not None else set()
+    
+    resultados = []
+    
+    for _, row in df_novas.iterrows():
+        destino = str(row['Destino']).upper()
+        valor = row['Valor']
+        hora = int(str(row['Hora']).split(':')[0]) if ':' in str(row['Hora']) else 12
+        
+        status = "✅ CONFORME"
+        motivo = "Padrão identificado nos exemplos 'Devidos'."
+        cor = "green"
+        
+        # Regra 1: Comparação com lista negra
+        if destino in locais_conhecidos_ruins:
+            status = "❌ INDEVIDO"
+            motivo = "Destino encontrado na base de exemplos INDEVIDOS."
+            cor = "red"
+        # Regra 2: Horário (Exemplo: após as 21h)
+        elif hora >= 21 or hora <= 5:
+            status = "⚠️ REVISÃO"
+            motivo = "Horário fora do expediente comercial padrão."
+            cor = "orange"
+        # Regra 3: Valor alto
+        elif valor > 120:
+            status = "⚠️ REVISÃO"
+            motivo = "Valor acima do ticket médio da categoria."
+            cor = "orange"
+            
+        resultados.append({"Status IA": status, "Motivo": motivo, "Cor": cor})
+    
+    return pd.concat([df_novas, pd.DataFrame(resultados)], axis=1)
+
+# --- INTERFACE PRINCIPAL ---
+if file_analise:
+    # Carregar dados
+    df_n = pd.read_csv(file_analise) if file_analise.name.endswith('csv') else pd.read_excel(file_analise)
+    df_d = None
+    df_i = None
+    
+    if ref_devido:
+        df_d = pd.read_csv(ref_devido) if ref_devido.name.endswith('csv') else pd.read_excel(ref_devido)
+    if ref_indevido:
+        df_i = pd.read_csv(ref_indevido) if ref_indevido.name.endswith('csv') else pd.read_excel(ref_indevido)
+
+    # Executar Auditoria
+    df_final = processar_auditoria(df_d, df_i, df_n)
+
+    # Métricas
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total Analisado", len(df_final))
+    c2.metric("Alertas (Double-Check)", len(df_final[df_final['Status IA'] != "✅ CONFORME"]))
+    c3.metric("Valor Total", f"R$ {df_final['Valor'].sum():,.2f}")
+
+    # Exibição da Tabela
+    st.subheader("📋 Relatório de Pré-Análise")
+    
+    # Estilização da tabela para o usuário
+    st.dataframe(df_final.drop(columns=['Cor']), use_container_width=True)
+
+    # Exportar resultado
+    csv = df_final.to_csv(index=False).encode('utf-8')
+    st.download_button("📥 Baixar Relatório para Auditoria Humana", csv, "auditoria_tp.csv", "text/csv")
+
+else:
+    st.info("👋 **Aguardando arquivos.** Por favor, carregue as planilhas na barra lateral para iniciar a auditoria.")
+    st.image("https://img.freepik.com/free-vector/data-extraction-concept-illustration_114360-4766.jpg", width=400)
